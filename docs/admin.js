@@ -1,0 +1,563 @@
+(function () {
+  'use strict';
+  const { esc, uid, hashRisposta, caricaImmagine, ridimensiona, prossimoFrame } = CT;
+  const app = document.getElementById('app');
+  const TIPI = {
+    photo: { nome: 'Foto', testo: 'Indizio mostrato nell\'app' },
+    puzzle: { nome: 'Enigma', testo: 'Indizio mostrato nell\'app' },
+    riddle: { nome: 'Indovinello', testo: 'Testo dell\'indovinello' },
+    task: { nome: 'Prova', testo: 'Cosa devono fare' }
+  };
+  const AIUTO_TESTO = {
+    photo: 'Di solito porta al nipote che consegna la busta. La busta poi indica il luogo da fotografare.',
+    puzzle: 'Di solito porta al nipote che consegna la busta con l\'enigma da risolvere.'
+  };
+  const parolaDi = p => Cruciverba.soloLettere(p.parola);
+  const MAX_RIF = 4;
+
+  let db = null, utente = null, doc = null, timerSalva = null, inSalvataggio = false, daSalvare = false;
+  const aperte = new Set();
+  // Ultima versione scritta di ogni tappa: si riscrive solo quello che cambia.
+  const scrittiAdmin = {}, scrittiGioco = {};
+
+  function nuovoDoc() {
+    return {
+      titolo: 'Caccia al tesoro di Natale', destinatari: '', dataLettera: 'Natale 2026', firma: '', intro: '', finale: '', immagineFinale: null,
+      codice: String(Math.floor(1000 + Math.random() * 9000)), sale: uid(), passi: [],
+      segreto: '', testoCruciverba: '', griglia: null
+    };
+  }
+  function nuovoPasso(tipo) {
+    return {
+      id: uid(), tipo, titolo: '', testo: '', immagine: null, risposte: '', indizi: '', successo: '',
+      tolleranza: 'normale', rif: [], verifica: 'button', timer: 0,
+      nipote: '', busta: '', parola: '', definizione: ''
+    };
+  }
+
+  // Lo schema si rifà solo quando cambiano le parole, l'ordine o la parola nascosta.
+  function aggiornaSchema(forza) {
+    const voci = doc.passi.map(p => ({ id: p.id, parola: parolaDi(p) })).filter(v => v.parola.length >= 2);
+    const segreto = Cruciverba.soloLettere(doc.segreto);
+    const prima = doc.griglia || {};
+    const seme = (prima.seme || 1) + (forza ? 1 : 0);
+    const firma = JSON.stringify([voci.map(v => v.id + ':' + v.parola), segreto, seme]);
+    if (!forza && prima.firma === firma) return;
+    const schema = Cruciverba.genera(voci, seme);
+    if (!schema) { doc.griglia = { seme, firma }; return; }
+    const parole = {};
+    voci.forEach(v => { parole[v.id] = v.parola; });
+    schema.segreto = segreto ? Cruciverba.scegliSegreto(schema, parole, segreto, seme) : null;
+    doc.griglia = Object.assign(schema, { seme, firma });
+  }
+
+  function grigliaGioco(giocate) {
+    const g = doc.griglia, s = doc.sale;
+    if (!g || !g.voci) return null;
+    const numeri = {};
+    giocate.forEach((p, i) => { numeri[p.id] = i + 1; });
+    const voci = g.voci.filter(v => numeri[v.id]).map(v => {
+      const p = doc.passi.find(x => x.id === v.id), w = parolaDi(p);
+      return {
+        id: v.id, r: v.r, c: v.c, d: v.d, n: v.n, num: numeri[v.id], def: p.definizione || '',
+        hash: Cruciverba.impronta(s, w), cif: Cruciverba.cifra(w, doc.codice, v.id)
+      };
+    });
+    if (!voci.length) return null;
+    const segr = Cruciverba.soloLettere(doc.segreto);
+    return {
+      w: g.w, h: g.h, testo: doc.testoCruciverba || '', voci,
+      segreto: segr && g.segreto && !g.segreto.mancanti.length ? { celle: g.segreto.celle, hash: Cruciverba.impronta(s, segr) } : null
+    };
+  }
+
+  function anteprima() {
+    const g = doc.griglia;
+    if (!g || !g.voci) return '<p class="nota">Scrivi la "Parola nel cruciverba" nelle tappe: lo schema si crea da solo.</p>';
+    const parole = {}, et = {}, avvisi = [];
+    doc.passi.forEach((p, i) => { parole[p.id] = parolaDi(p); et[p.id] = i + 1; });
+    if (g.staccate) avvisi.push(`${g.staccate === 1 ? 'Una parola non si incrocia' : g.staccate + ' parole non si incrociano'} con le altre: prova un'altra disposizione o cambia qualche parola.`);
+    if (g.segreto && g.segreto.mancanti.length) avvisi.push(`Per la parola nascosta mancano nel cruciverba le lettere: ${g.segreto.mancanti.join(', ')}.`);
+    if (doc.passi.some(p => parolaDi(p).length >= 2 && problemi(p).length)) avvisi.push('Le tappe incomplete non compaiono ai giocatori, e neanche la loro parola nel cruciverba.');
+    return Cruciverba.html(g, { lettere: Cruciverba.lettere(g, parole), etichette: et, segreto: g.segreto ? g.segreto.celle : null }) +
+      avvisi.map(a => `<p class="avviso no">${esc(a)}</p>`).join('') +
+      (g.segreto && !g.segreto.mancanti.length ? '<p class="nota">Le caselle gialle, nell\'ordine dei numeri piccoli, formano la parola nascosta.</p>' : '');
+  }
+
+  const righe = t => String(t || '').split('\n').map(s => s.trim()).filter(Boolean);
+
+  function problemi(p) {
+    const m = [];
+    if (!p.testo.trim()) m.push('manca il testo');
+    if ((p.tipo === 'riddle' || p.tipo === 'puzzle') && !righe(p.risposte).length) m.push('manca la risposta');
+    if (p.tipo === 'task' && p.verifica === 'code' && !righe(p.risposte).length) m.push('manca il codice');
+    if (p.tipo === 'photo' && !p.rif.length) m.push('manca la foto corretta');
+    if (String(p.parola || '').trim() && parolaDi(p).length < 2) m.push('parola del cruciverba troppo corta');
+    return m;
+  }
+
+  function creaGioco() {
+    const s = doc.sale;
+    const giocate = doc.passi.filter(p => !problemi(p).length);
+    return {
+      griglia: grigliaGioco(giocate),
+      titolo: doc.titolo, destinatari: doc.destinatari, dataLettera: doc.dataLettera, firma: doc.firma,
+      intro: doc.intro, finale: doc.finale, immagineFinale: doc.immagineFinale, sale: s,
+      org: hashRisposta(s, doc.codice),
+      passi: giocate.map((p, i) => ({
+        id: p.id, tipo: p.tipo, titolo: p.titolo.trim() || `Tappa ${i + 1}`, testo: p.testo, immagine: p.immagine,
+        conBusta: !!String(p.nipote || '').trim(),
+        indizi: righe(p.indizi), successo: p.successo,
+        risposte: righe(p.risposte).map(r => hashRisposta(s, r)),
+        verifica: p.verifica, timer: p.tipo === 'task' ? Math.max(0, Number(p.timer) || 0) : 0,
+        tolleranza: p.tolleranza,
+        rif: p.tipo === 'photo' ? p.rif.map(r => r.desc) : []
+      }))
+    };
+  }
+
+  function stato(testo, err) {
+    const s = document.getElementById('stato');
+    if (s) { s.textContent = testo; s.className = 'stato' + (err ? ' errore' : ''); }
+  }
+
+  function modificato() {
+    stato('Modifiche…');
+    clearTimeout(timerSalva);
+    timerSalva = setTimeout(salva, 700);
+  }
+
+  async function salva() {
+    if (inSalvataggio) { daSalvare = true; return; }
+    inSalvataggio = true;
+    stato('Salvataggio…');
+    aggiornaSchema(false);
+    const ant = document.getElementById('anteprima-cruci');
+    if (ant) ant.innerHTML = anteprima();
+    // Senza rete Firebase tiene le modifiche e le invia appena torna il segnale.
+    const lento = setTimeout(() => stato('In attesa di connessione…'), 10000);
+    try {
+      await scriviTutto();
+      stato('Salvato');
+    } catch (e) {
+      const motivo = e && e.code === 'permission-denied' ? 'account non autorizzato'
+        : e && (e.code === 'invalid-argument' || /QuotaExceeded|quota/i.test(String(e.name || e.message))) ? 'tappa troppo pesante, togli un\'immagine'
+        : 'controlla la connessione';
+      stato('NON salvato: ' + motivo, true);
+    }
+    clearTimeout(lento);
+    inSalvataggio = false;
+    if (daSalvare) { daSalvare = false; salva(); }
+  }
+
+  // Dati dell'organizzatore (privati) e versione per i giocatori (senza soluzioni in chiaro).
+  async function scriviTutto() {
+    const lavori = [];
+    const scriviRaccolta = (raccolta, passi, scritti) => {
+      const presenti = new Set(passi.map(p => p.id));
+      for (const p of passi) {
+        const j = JSON.stringify(p);
+        if (scritti[p.id] !== j) lavori.push(db.scrivi(raccolta + '/' + p.id, p).then(() => { scritti[p.id] = j; }));
+      }
+      for (const id of Object.keys(scritti)) {
+        if (!presenti.has(id)) lavori.push(db.elimina(raccolta + '/' + id).then(() => { delete scritti[id]; }));
+      }
+    };
+    const testa = Object.assign({}, doc, { ordine: doc.passi.map(p => p.id) });
+    delete testa.passi;
+    lavori.push(db.scrivi('config/admin', testa));
+    scriviRaccolta('passiAdmin', doc.passi, scrittiAdmin);
+
+    const g = creaGioco();
+    const testaG = Object.assign({}, g, { ordine: g.passi.map(p => p.id) });
+    delete testaG.passi;
+    scriviRaccolta('passiGioco', g.passi, scrittiGioco);
+    lavori.push(db.scrivi('gioco/principale', testaG));
+    await Promise.all(lavori);
+  }
+
+  function schermoAccesso(errore) {
+    app.innerHTML = `<div class="accesso"><div class="riquadro">
+      <h2>Area organizzatore</h2>
+      <p class="nota" style="margin-bottom:1rem">Entra con l'account Google autorizzato nelle regole di Firebase.</p>
+      ${errore ? `<p class="avviso no">${esc(errore)}</p>` : ''}
+      <button class="btn largo" id="google">Accedi con Google</button>
+    </div></div>`;
+    document.getElementById('google').onclick = async () => {
+      try { await db.accedi(); } catch (e) { schermoAccesso('Accesso non riuscito (' + (e.code || e.message) + ').'); }
+    };
+  }
+
+  function nonAutorizzato() {
+    app.innerHTML = `<div class="accesso"><div class="riquadro">
+      <h2>Account non autorizzato</h2>
+      <p>Hai fatto l'accesso come <b>${esc(utente && utente.email)}</b>, ma questo indirizzo non è nelle regole di Firestore.</p>
+      <p class="nota">Aggiungilo nella Console Firebase, in Firestore > Regole, oppure entra con un altro account.</p>
+      <button class="btn largo" id="esci" style="margin-top:1rem">Esci e cambia account</button>
+    </div></div>`;
+    document.getElementById('esci').onclick = () => db.esci();
+  }
+
+  async function avvio() {
+    try { db = await CT.db; } catch (e) {
+      app.innerHTML = '<div class="accesso"><div class="riquadro"><h2>Errore</h2><p>Non riesco a caricare l\'app. Controlla la connessione e ricarica la pagina.</p></div></div>';
+      return;
+    }
+    db.utente(u => {
+      const prima = utente && utente.email;
+      utente = u;
+      if (!u) { doc = null; return schermoAccesso(); }
+      if (!doc || prima !== u.email) carica();
+    });
+  }
+
+  async function carica() {
+    let c, pa, pg;
+    try {
+      c = await db.leggi('config/admin');
+      pa = await db.leggiTutti('passiAdmin');
+      pg = await db.leggiTutti('passiGioco');
+    } catch (e) {
+      if (e && e.code === 'permission-denied') return nonAutorizzato();
+      return schermoAccesso('Non riesco a leggere i dati (' + (e.code || e.message) + ').');
+    }
+    doc = c ? c.dati : nuovoDoc();
+    const mappa = {};
+    pa.forEach(x => { mappa[x.id] = x.dati; scrittiAdmin[x.id] = JSON.stringify(x.dati); });
+    pg.forEach(x => { scrittiGioco[x.id] = JSON.stringify(x.dati); });
+    const ordine = doc.ordine || [];
+    doc.passi = ordine.map(id => mappa[id]).filter(Boolean).concat(pa.filter(x => !ordine.includes(x.id)).map(x => x.dati));
+    delete doc.ordine;
+    disegna();
+  }
+
+  function esporta() {
+    const blob = new Blob([JSON.stringify(doc)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'caccia-al-tesoro-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  async function importa(file) {
+    let d;
+    try { d = JSON.parse(await file.text()); } catch (e) { return alert('Questo file non è una copia della caccia.'); }
+    if (!d || !Array.isArray(d.passi)) return alert('Questo file non è una copia della caccia.');
+    if (!confirm('Sostituire la caccia attuale con quella del file?')) return;
+    doc = Object.assign(nuovoDoc(), d);
+    doc.passi = d.passi.map(p => Object.assign(nuovoPasso(p.tipo || 'photo'), p));
+    doc.griglia = null;
+    ridisegna();
+    modificato();
+  }
+
+  function immagineCampo(chiave, valore, passoId) {
+    const attr = `data-img="${chiave}" ${passoId ? `data-passo="${passoId}"` : ''}`;
+    return `${valore ? `<img class="miniatura" src="${esc(valore)}" alt="">` : ''}
+      <div class="bottoni">
+        <label class="btn secondario piccolo">${valore ? 'Cambia immagine' : 'Aggiungi immagine'}<input class="nascosto" type="file" accept="image/*" ${attr}></label>
+        ${valore ? `<button type="button" class="btn secondario piccolo elimina" data-az="togli-img" data-chiave="${chiave}" ${passoId ? `data-passo="${passoId}"` : ''}>Rimuovi</button>` : ''}
+      </div>`;
+  }
+
+  function campoTesto(etichetta, valore, attr, aiuto) {
+    return `<label class="campo"><span>${esc(etichetta)}</span><input type="text" autocomplete="off" value="${esc(valore)}" ${attr}>${aiuto ? `<small>${esc(aiuto)}</small>` : ''}</label>`;
+  }
+  function campoArea(etichetta, valore, attr, aiuto) {
+    return `<label class="campo"><span>${esc(etichetta)}</span><textarea ${attr}>${esc(valore)}</textarea>${aiuto ? `<small>${esc(aiuto)}</small>` : ''}</label>`;
+  }
+
+  function corpoFoto(p) {
+    const attr = `data-passo="${p.id}"`;
+    return `<div class="campo"><span>Foto corretta dell'oggetto</span>
+      <div class="foto-rif">${p.rif.map(r => {
+        const q = Matcher.qualita(r);
+        return `<figure><img src="${esc(r.anteprima)}" alt="">
+          <button type="button" aria-label="Elimina foto" data-az="togli-rif" data-rif="${r.id}" ${attr}>✕</button>
+          <figcaption class="${q.livello}">${esc(q.testo)}</figcaption></figure>`;
+      }).join('')}</div>
+      ${p.rif.length < MAX_RIF ? `<div class="bottoni">
+        <label class="btn piccolo">Scatta<input class="nascosto" type="file" accept="image/*" capture="environment" data-rif-nuova ${attr}></label>
+        <label class="btn secondario piccolo">Scegli dalla galleria<input class="nascosto" type="file" accept="image/*" data-rif-nuova ${attr}></label>
+      </div>` : ''}
+      <small>Scatta da vicino, con l'oggetto ben visibile. Puoi aggiungere fino a ${MAX_RIF} foto da angoli diversi: ne basta una riconosciuta.</small>
+      <div id="msg-rif-${p.id}"></div>
+    </div>
+    <label class="campo"><span>Quanto deve essere simile</span>
+      <select data-campo="tolleranza" ${attr}>
+        <option value="facile" ${p.tolleranza === 'facile' ? 'selected' : ''}>Facile: accetta anche inquadrature diverse</option>
+        <option value="normale" ${p.tolleranza === 'normale' ? 'selected' : ''}>Normale</option>
+        <option value="severa" ${p.tolleranza === 'severa' ? 'selected' : ''}>Severa: deve essere quasi identica</option>
+      </select></label>
+    ${p.rif.length ? `<div class="campo"><span>Prova il riconoscimento</span>
+      <div class="bottoni"><label class="btn secondario piccolo">Prova una foto<input class="nascosto" type="file" accept="image/*" capture="environment" data-prova ${attr}></label></div>
+      <small>Fotografa l'oggetto come farebbero i giocatori, poi anche un oggetto sbagliato.</small>
+      <div id="msg-prova-${p.id}"></div></div>` : ''}`;
+  }
+
+  function corpoVerifica(p) {
+    const attr = `data-passo="${p.id}"`;
+    if (p.tipo === 'riddle' || p.tipo === 'puzzle') {
+      return campoArea('Risposte accettate', p.risposte, `data-campo="risposte" data-sommario ${attr}`, 'Una per riga. Maiuscole, accenti, punteggiatura e articolo iniziale non contano.');
+    }
+    if (p.tipo === 'photo') return corpoFoto(p);
+    return `<label class="campo"><span>Come si supera</span>
+      <select data-campo="verifica" data-ridisegna ${attr}>
+        <option value="button" ${p.verifica === 'button' ? 'selected' : ''}>Premono "Prova superata!"</option>
+        <option value="code" ${p.verifica === 'code' ? 'selected' : ''}>Devono inserire un codice</option>
+      </select></label>
+      ${p.verifica === 'code' ? campoArea('Codici accettati', p.risposte, `data-campo="risposte" data-sommario ${attr}`, 'Uno per riga. Puoi nasconderlo su un biglietto o darlo a voce a prova finita.') : ''}
+      <label class="campo"><span>Tempo limite in secondi</span><input type="number" min="0" inputmode="numeric" value="${Number(p.timer) || 0}" data-campo="timer" ${attr}><small>0 = nessun limite.</small></label>`;
+  }
+
+  function sommario(p) {
+    const m = problemi(p);
+    const dettagli = [TIPI[p.tipo].nome];
+    if (String(p.nipote || '').trim()) dettagli.push('busta: ' + p.nipote.trim());
+    if (parolaDi(p)) dettagli.push(parolaDi(p));
+    return m.length
+      ? `<small class="manca">${esc(dettagli.join(' · '))} · ${esc(m.join(', '))}: non verrà giocata</small>`
+      : `<small>${esc(dettagli.join(' · '))}</small>`;
+  }
+
+  function schedaTappa(p, i) {
+    const attr = `data-passo="${p.id}"`, tot = doc.passi.length;
+    return `<details class="tappa" ${aperte.has(p.id) ? 'open' : ''} ${attr}>
+      <summary>
+        <span class="num">${i + 1}</span>
+        <span class="nome"><b data-nome="${p.id}">${esc(p.titolo || 'Senza titolo')}</b><span data-somm="${p.id}">${sommario(p)}</span></span>
+        <span class="frecce">
+          <button type="button" aria-label="Sposta su" data-az="su" ${attr} ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" aria-label="Sposta giù" data-az="giu" ${attr} ${i === tot - 1 ? 'disabled' : ''}>↓</button>
+        </span>
+      </summary>
+      <div class="dentro">
+        <label class="campo"><span>Tipo di tappa</span><select data-campo="tipo" data-ridisegna ${attr}>
+          ${Object.keys(TIPI).map(t => `<option value="${t}" ${p.tipo === t ? 'selected' : ''}>${TIPI[t].nome}</option>`).join('')}
+        </select></label>
+        ${campoTesto('Titolo', p.titolo, `data-campo="titolo" ${attr}`)}
+        ${campoArea(TIPI[p.tipo].testo, p.testo, `data-campo="testo" data-sommario ${attr}`, AIUTO_TESTO[p.tipo])}
+        ${campoTesto('Chi consegna la busta', p.nipote, `data-campo="nipote" data-sommario ${attr}`, 'Solo per te, i giocatori non lo vedono. Lascia vuoto se la tappa non ha una busta.')}
+        ${campoArea('Cosa c\'è scritto nella busta', p.busta, `data-campo="busta" ${attr}`, 'Promemoria per preparare le buste di carta: non compare nell\'app.')}
+        <div class="campo"><span>Immagine da mostrare (facoltativa)</span>${immagineCampo('immagine', p.immagine, p.id)}</div>
+        ${corpoVerifica(p)}
+        ${campoTesto('Parola nel cruciverba', p.parola, `data-campo="parola" data-sommario ${attr}`, 'La scriveranno nella griglia dopo aver superato la tappa. Spazi e accenti non contano. Vuota = nessuna parola.')}
+        ${campoTesto('Definizione nel cruciverba', p.definizione, `data-campo="definizione" ${attr}`, 'Facoltativa: compare accanto al numero della tappa quando la superano.')}
+        ${campoArea('Indizi', p.indizi, `data-campo="indizi" ${attr}`, 'Uno per riga: i giocatori li sbloccano uno alla volta.')}
+        ${campoArea('Ricordo o dedica dopo aver superato la tappa', p.successo, `data-campo="successo" ${attr}`, 'Facoltativo. Compare scritto a mano, sotto la loro foto.')}
+        <button type="button" class="btn secondario piccolo elimina" data-az="elimina" ${attr}>Elimina tappa</button>
+      </div>
+    </details>`;
+  }
+
+  function disegna() {
+    app.innerHTML = `
+    <header class="testata"><div><h1>Organizzatore</h1><span class="stato" id="stato">Salvato</span>
+      <a class="btn secondario piccolo chiaro" href="index.html?prova=1" target="_blank" rel="noopener">Prova</a>
+      <a class="btn piccolo" href="diretta.html">Diretta</a></div></header>
+    <div class="colonna">
+      ${db.modo === 'locale' ? '<p class="avviso no">Prova locale: Firebase non è ancora configurato, i dati restano solo in questo browser.</p>' : ''}
+      <section class="riquadro">
+        <h2>Link</h2>
+        <p class="nota">Giocatori</p>
+        <div class="collegamento" id="link-giocatori">${esc(CT.base())}</div>
+        ${navigator.clipboard ? '<button type="button" class="btn secondario piccolo copia" data-copia="link-giocatori">Copia</button>' : ''}
+        <p class="nota">Organizzatore</p>
+        <div class="collegamento" id="link-admin">${esc(CT.base())}admin.html</div>
+        ${navigator.clipboard ? '<button type="button" class="btn secondario piccolo copia" data-copia="link-admin">Copia</button>' : ''}
+        <p class="nota">Funzionano con qualsiasi connessione, anche il 4G. Il PC non serve.</p>
+        <p class="nota">Accesso come ${esc(utente.email)} · <a href="#" data-az="esci">Esci</a></p>
+      </section>
+      <section class="riquadro">
+        <h2>La caccia</h2>
+        ${campoTesto('Titolo', doc.titolo, 'data-doc="titolo"')}
+        ${campoTesto('Scritta sulla busta', doc.destinatari, 'data-doc="destinatari"', 'Per esempio: Per i nostri grandi')}
+        ${campoTesto('Data in cima alla lettera', doc.dataLettera, 'data-doc="dataLettera"')}
+        ${campoArea('Lettera iniziale', doc.intro, 'data-doc="intro" style="min-height:11em"', 'Compare riga dopo riga quando aprono la busta.')}
+        ${campoTesto('Firma', doc.firma, 'data-doc="firma"', 'Per esempio: I vostri nipoti')}
+        ${campoArea('Lettera finale', doc.finale, 'data-doc="finale" style="min-height:8em"', 'Compare quando trovano il tesoro, insieme all\'album delle foto scattate.')}
+        <div class="campo"><span>Immagine finale (facoltativa)</span>${immagineCampo('immagineFinale', doc.immagineFinale)}</div>
+        ${campoTesto('Codice organizzatore', doc.codice, 'data-doc="codice"', 'Tienilo per te: sblocca una tappa se il gioco si inceppa e permette di ricominciare.')}
+      </section>
+      <section class="riquadro">
+        <h2>Cruciverba</h2>
+        ${campoArea('Testo sopra il cruciverba vuoto', doc.testoCruciverba, 'data-doc="testoCruciverba"', 'Compare subito dopo la lettera iniziale. Se lo lasci vuoto c\'è un testo già pronto.')}
+        ${campoTesto('Parola nascosta', doc.segreto, 'data-doc="segreto"', 'Le sue lettere si colorano nel cruciverba, in ordine. Alla fine la scrivono per aprire la lettera finale.')}
+        <div id="anteprima-cruci">${anteprima()}</div>
+        <button type="button" class="btn secondario piccolo" data-az="rigenera">Prova un'altra disposizione</button>
+      </section>
+      <div class="sezione"><h2>Tappe</h2><span class="nota">${doc.passi.length ? `${creaGioco().passi.length} pronte su ${doc.passi.length}` : ''}</span></div>
+      <div id="tappe">${doc.passi.map(schedaTappa).join('')}</div>
+      <section class="riquadro" style="margin-top:12px">
+        <h2 style="font-size:1rem;margin-bottom:0">Aggiungi una tappa</h2>
+        <div class="aggiungi">${Object.keys(TIPI).map(t => `<button type="button" class="btn secondario piccolo" data-az="aggiungi" data-tipo="${t}">${TIPI[t].nome}</button>`).join('')}</div>
+      </section>
+      <section class="riquadro">
+        <h2>Copia di sicurezza</h2>
+        <div class="bottoni">
+          <button type="button" class="btn secondario piccolo" data-az="esporta">Scarica una copia</button>
+          <label class="btn secondario piccolo">Carica una copia<input class="nascosto" type="file" accept="application/json,.json" data-importa></label>
+        </div>
+        <p class="nota">Il file contiene tutta la caccia, soluzioni comprese: tienilo per te.</p>
+      </section>
+    </div>`;
+  }
+
+  const trova = id => doc.passi.find(p => p.id === id);
+
+  function ridisegna() {
+    const y = window.scrollY;
+    disegna();
+    window.scrollTo(0, y);
+  }
+
+  app.addEventListener('input', ev => {
+    const t = ev.target;
+    if (t.dataset.doc) { doc[t.dataset.doc] = t.value; return modificato(); }
+    if (t.dataset.campo && t.dataset.passo && t.tagName !== 'SELECT') {
+      const p = trova(t.dataset.passo);
+      p[t.dataset.campo] = t.value;
+      if (t.dataset.campo === 'titolo') {
+        const n = app.querySelector(`[data-nome="${p.id}"]`);
+        if (n) n.textContent = p.titolo || 'Senza titolo';
+      }
+      if (t.dataset.sommario !== undefined) {
+        const s = app.querySelector(`[data-somm="${p.id}"]`);
+        if (s) s.innerHTML = sommario(p);
+      }
+      modificato();
+    }
+  });
+
+  app.addEventListener('toggle', ev => {
+    const d = ev.target;
+    if (d.classList && d.classList.contains('tappa')) {
+      if (d.open) aperte.add(d.dataset.passo); else aperte.delete(d.dataset.passo);
+    }
+  }, true);
+
+  app.addEventListener('change', async ev => {
+    const t = ev.target;
+    if (t.tagName === 'SELECT' && t.dataset.campo) {
+      trova(t.dataset.passo)[t.dataset.campo] = t.value;
+      modificato();
+      if (t.dataset.ridisegna !== undefined) ridisegna();
+      return;
+    }
+    if (t.type !== 'file' || !t.files[0]) return;
+    const file = t.files[0];
+    t.value = '';
+    if (t.dataset.importa !== undefined) return importa(file);
+    if (t.dataset.img) return impostaImmagine(t, file);
+    if (t.dataset.rifNuova !== undefined) return aggiungiRif(t.dataset.passo, file);
+    if (t.dataset.prova !== undefined) return provaFoto(t.dataset.passo, file);
+  });
+
+  async function impostaImmagine(t, file) {
+    try {
+      // Firebase accetta al massimo circa 1 MB per tappa: immagini contenute.
+      const url = ridimensiona(await caricaImmagine(file), 900).toDataURL('image/jpeg', 0.72);
+      if (t.dataset.passo) trova(t.dataset.passo)[t.dataset.img] = url; else doc[t.dataset.img] = url;
+      ridisegna();
+      modificato();
+    } catch (e) { alert('Non riesco a leggere questa immagine.'); }
+  }
+
+  async function aggiungiRif(id, file) {
+    const box = document.getElementById('msg-rif-' + id);
+    box.innerHTML = '<p class="avviso">Analizzo la foto…</p>';
+    await prossimoFrame();
+    try {
+      const img = await caricaImmagine(file);
+      const f = Matcher.estrai(img);
+      trova(id).rif.push({
+        id: uid(), n: f.n, forti: f.forti, desc: Matcher.codifica(f),
+        anteprima: ridimensiona(img, 280).toDataURL('image/jpeg', 0.7)
+      });
+      ridisegna();
+      modificato();
+    } catch (e) {
+      box.innerHTML = '<p class="avviso no">Non riesco a leggere questa foto.</p>';
+    }
+  }
+
+  async function provaFoto(id, file) {
+    const box = document.getElementById('msg-prova-' + id);
+    box.innerHTML = '<p class="avviso">Confronto…</p>';
+    await prossimoFrame();
+    try {
+      const p = trova(id);
+      const q = Matcher.estrai(await caricaImmagine(file));
+      let m = 0;
+      for (const r of p.rif) {
+        m = Math.max(m, Matcher.confronta(Matcher.decodifica(r.desc), q).punteggio);
+        await prossimoFrame();
+      }
+      const s = Matcher.TOLLERANZA[p.tolleranza];
+      box.innerHTML = m >= s
+        ? `<p class="avviso si">Riconosciuta: i giocatori passerebbero (punteggio ${m}, ne servono ${s}).</p>`
+        : `<p class="avviso no">Non riconosciuta: i giocatori verrebbero fermati (punteggio ${m}, ne servono ${s}).</p>`;
+    } catch (e) {
+      box.innerHTML = '<p class="avviso no">Non riesco a leggere questa foto.</p>';
+    }
+  }
+
+  app.addEventListener('click', async ev => {
+    const c = ev.target.closest('[data-copia]');
+    if (!c) return;
+    try {
+      await navigator.clipboard.writeText(document.getElementById(c.dataset.copia).textContent);
+      c.textContent = 'Copiato';
+      setTimeout(() => { c.textContent = 'Copia'; }, 1500);
+    } catch (e) { c.textContent = 'Non riuscito'; }
+  });
+
+  app.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-az]');
+    if (!b) return;
+    ev.preventDefault();
+    const az = b.dataset.az, id = b.dataset.passo, i = doc.passi.findIndex(p => p.id === id);
+    if (az === 'aggiungi') {
+      const p = nuovoPasso(b.dataset.tipo);
+      doc.passi.push(p);
+      aperte.add(p.id);
+    } else if (az === 'su' || az === 'giu') {
+      const j = az === 'su' ? i - 1 : i + 1;
+      const t = doc.passi[i]; doc.passi[i] = doc.passi[j]; doc.passi[j] = t;
+    } else if (az === 'elimina') {
+      if (!confirm('Eliminare questa tappa?')) return;
+      doc.passi.splice(i, 1);
+    } else if (az === 'togli-rif') {
+      const p = trova(id);
+      p.rif = p.rif.filter(r => r.id !== b.dataset.rif);
+    } else if (az === 'rigenera') {
+      aggiornaSchema(true);
+      const ant = document.getElementById('anteprima-cruci');
+      if (ant) ant.innerHTML = anteprima();
+      modificato();
+      return;
+    } else if (az === 'esporta') {
+      esporta();
+      return;
+    } else if (az === 'esci') {
+      db.esci();
+      return;
+    } else if (az === 'togli-img') {
+      if (id) trova(id)[b.dataset.chiave] = null; else doc[b.dataset.chiave] = null;
+    } else return;
+    ridisegna();
+    modificato();
+  });
+
+  window.addEventListener('beforeunload', ev => {
+    if (timerSalva && document.getElementById('stato') && document.getElementById('stato').textContent !== 'Salvato') {
+      ev.preventDefault();
+      ev.returnValue = '';
+    }
+  });
+
+  avvio();
+})();

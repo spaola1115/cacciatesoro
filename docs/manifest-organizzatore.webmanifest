@@ -1,0 +1,14 @@
+{
+  "name": "Caccia al tesoro · Organizzatore",
+  "short_name": "Organizzatore",
+  "lang": "it",
+  "start_url": "./diretta.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#10261f",
+  "theme_color": "#10261f",
+  "icons": [
+    { "src": "icone/icona-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icone/icona-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

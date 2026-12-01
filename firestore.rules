@@ -1,0 +1,36 @@
+rules_version = '2';
+
+// Regole di sicurezza per Firestore. Copiale in: Console Firebase > Firestore Database > Regole.
+// IMPORTANTE: prima di pubblicarle, sostituisci l'indirizzo d'esempio con l'account Google
+// di chi organizza (puoi metterne piu' di uno, separati da virgola).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function organizzatore() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['indirizzo.organizzatore@gmail.com'];
+    }
+
+    // Quello che scrive il telefono dei giocatori: solo il formato previsto e di dimensioni contenute.
+    function daGiocatori(massimo) {
+      return request.resource.data.keys().hasOnly(['json', 't'])
+        && request.resource.data.json is string
+        && request.resource.data.json.size() < massimo
+        && request.resource.data.t == request.time;
+    }
+
+    // Caccia completa con le soluzioni: solo chi organizza.
+    match /config/{d} { allow read, write: if organizzatore(); }
+    match /passiAdmin/{d} { allow read, write: if organizzatore(); }
+
+    // Versione per i giocatori (soluzioni solo come impronta): tutti leggono, scrive chi organizza.
+    match /gioco/{d} { allow read: if true; allow write: if organizzatore(); }
+    match /passiGioco/{d} { allow read: if true; allow write: if organizzatore(); }
+
+    // Diretta.
+    match /diretta/stato { allow read: if true; allow write: if organizzatore() || daGiocatori(30000); }
+    match /diretta/foto { allow read: if organizzatore(); allow write: if organizzatore() || daGiocatori(400000); }
+    match /diretta/comando { allow read: if true; allow write: if organizzatore(); }
+  }
+}

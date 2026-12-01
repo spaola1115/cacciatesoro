@@ -1,0 +1,9 @@
+# Vecchia versione con il PC come server: resta solo su questo computer.
+vecchia-versione-pc/
+
+# Copie di sicurezza della caccia (contengono le soluzioni).
+caccia-al-tesoro-*.json
+
+.claude/
+Thumbs.db
+desktop.ini

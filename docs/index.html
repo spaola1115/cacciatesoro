@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f120e">
+<meta name="robots" content="noindex">
+<title>Caccia al tesoro</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone/icona-192.png">
+<link rel="apple-touch-icon" href="icone/icona-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Caccia">
+<link rel="stylesheet" href="app.css">
+<!-- Non blocca la pagina: senza internet si usa un carattere simile del telefono. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Lora:wght@400;600&display=swap" media="print" onload="this.media='all'">
+</head>
+<body class="gioco">
+<main id="app"><p class="caricamento">Un momento…</p></main>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script src="matcher.js"></script>
+<script src="cruciverba.js"></script>
+<script src="player.js"></script>
+<script type="module" src="db.js"></script>
+</body>
+</html>
