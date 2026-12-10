@@ -350,24 +350,33 @@
   }
 
   // File con sole tappe (e magari lo schema del cruciverba): si aggiungono, il resto resta com'è.
-  // Se una tappa con la stessa parola esiste gia', riceve le foto di riferimento invece di essere duplicata.
+  // Una tappa con la stessa parola gia' presente viene solo completata nei campi vuoti, senza duplicarla
+  // e senza toccare quello che hai gia' scritto. "rimuovi" elenca le parole delle tappe da eliminare.
   function aggiungiTappe(d) {
-    const nuove = [], aggiornate = [];
+    const togli = (d.rimuovi || []).map(w => Cruciverba.soloLettere(w)).filter(Boolean);
+    const corrisponde = x => [x.parola, x.titolo].concat(righe(x.risposte)).some(v => togli.includes(Cruciverba.soloLettere(v)));
+    const daTogliere = doc.passi.filter(corrisponde);
+    const restanti = doc.passi.filter(x => !daTogliere.includes(x));
+    const nuove = [], completamenti = [];
     for (const p of d.passi) {
       const w = Cruciverba.soloLettere(p.parola);
-      const esistente = w && doc.passi.find(x => parolaDi(x) === w);
-      if (esistente) {
-        esistente.rif = (esistente.rif || []).concat(p.rif || []).slice(0, MAX_RIF);
-        aggiornate.push(w);
-      } else nuove.push(Object.assign(nuovoPasso(p.tipo || 'photo'), p, { id: uid() }));
+      const esistente = w && restanti.find(x => parolaDi(x) === w);
+      if (esistente) completamenti.push([esistente, p]);
+      else nuove.push(Object.assign(nuovoPasso(p.tipo || 'photo'), p, { id: uid() }));
     }
-    const msg = [`Aggiungere ${nuove.length} tappe dal file?`];
-    if (aggiornate.length) msg.push(`Alle tappe già presenti (${aggiornate.join(', ')}) aggiungo solo le foto.`);
-    if (d.schemaTesto) msg.push('Imposto anche lo schema disegnato del cruciverba.');
-    msg.push('Il resto della caccia resta com\'è.');
+    const msg = [];
+    if (daTogliere.length) msg.push(`Elimino ${daTogliere.length === 1 ? 'la tappa' : 'le tappe'}: ${daTogliere.map(x => x.titolo || parolaDi(x) || 'senza titolo').join(', ')}.`);
+    if (nuove.length) msg.push(`Aggiungo ${nuove.length} tappe.`);
+    if (completamenti.length) msg.push(`Alle tappe già presenti (${completamenti.map(c => parolaDi(c[0])).join(', ')}) aggiungo solo ciò che manca, senza cambiare quello che hai scritto.`);
+    if (d.schemaTesto) msg.push('Imposto lo schema disegnato del cruciverba.');
+    msg.push('Il resto della caccia resta com\'è. Procedo?');
     if (!confirm(msg.join('\n'))) return;
-    doc.passi = doc.passi.concat(nuove);
-    nuove.forEach(p => aperte.delete(p.id));
+    const vuoto = v => v == null || v === '' || (Array.isArray(v) && !v.length);
+    for (const [es, p] of completamenti) {
+      for (const k of Object.keys(p)) if (k !== 'id' && k !== 'rif' && vuoto(es[k])) es[k] = p[k];
+      if (vuoto(es.rif)) es.rif = p.rif || [];
+    }
+    doc.passi = restanti.concat(nuove);
     if (d.schemaTesto) doc.schemaTesto = d.schemaTesto;
     ridisegna();
     modificato();
