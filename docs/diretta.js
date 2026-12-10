@@ -131,7 +131,8 @@
     if (!p) return '<small>Situazione</small><h2>Tappa non trovata</h2><p class="nota">La tappa potrebbe essere stata eliminata.</p>';
     const totInd = (p.indizi || []).length;
     const usati = s.indizi && typeof s.indizi === 'object' ? Number(s.indizi[s.id]) || 0 : 0;
-    const fase = { superata: ' · superata', griglia: ' · scrivono la parola nel cruciverba' }[s.fase] || '';
+    const dopo = p.dopo ? { testo: 'leggono il secondo indizio', suono: 'ascoltano il suono', puzzle: 'compongono il puzzle' }[p.dopo.tipo] : '';
+    const fase = { superata: dopo ? ' · ' + dopo : ' · superata', griglia: ' · scrivono la parola nel cruciverba' }[s.fase] || '';
     return `<small>Tappa ${i + 1} di ${passi().length} · ${esc(TIPI[p.tipo] || '')}${fase}</small>
       <h2>${esc(p.titolo)}</h2>
       <p class="dati"><span>In gioco da ${esc(tempo(s.trascorso))}</span>${totInd ? `<span>Indizi usati: ${usati} su ${totInd}</span>` : ''}</p>`;

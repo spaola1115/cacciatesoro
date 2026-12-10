@@ -34,6 +34,7 @@ img { max-width: 100%; display: block; }
 button, input, textarea, select { font: inherit; color: inherit; }
 .caricamento { text-align: center; padding: 4rem 1rem; opacity: .7; }
 .nascosto { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+[hidden] { display: none !important; }
 :focus-visible { outline: 3px solid var(--oro); outline-offset: 2px; }
 
 /* Pulsanti */
@@ -234,6 +235,25 @@ body.gioco {
 .dopo-busta span { display: block; font-family: var(--mano); font-size: 1.6rem; color: var(--ceralacca); line-height: 1.1; }
 .dopo-busta p { margin: .2rem 0 0; font-size: 1.08rem; }
 .foglio.ricordo { margin-top: 26px; padding-top: 26px; }
+
+/* Secondo indizio dopo la foto */
+.secondo-indizio { border-top: 1px dashed #c9b48f; padding-top: 1rem; margin: 0 0 1.3rem; }
+.etichetta-indizio { display: block; font-family: var(--mano); font-size: 1.7rem; color: var(--ceralacca); line-height: 1.1; margin-bottom: .4rem; }
+.secondo-indizio .corpo { margin-bottom: .9rem; }
+.suono { width: 100%; }
+.puzzle {
+  display: grid; grid-template-columns: repeat(var(--n), 1fr); grid-template-rows: repeat(var(--n), 1fr);
+  gap: 3px; width: 100%; max-width: 340px; margin: 0 auto; padding: 3px; background: #c9b48f; border-radius: 4px;
+  transition: gap .4s, padding .4s;
+}
+.puzzle .pezzo {
+  border: 0; padding: 0; cursor: pointer; background-color: #fff; background-image: var(--img);
+  background-size: calc(var(--n) * 100%) calc(var(--n) * 100%); background-repeat: no-repeat;
+  -webkit-tap-highlight-color: transparent;
+}
+.puzzle .pezzo.scelto { outline: 3px solid var(--ceralacca); outline-offset: -3px; }
+.puzzle.risolto { gap: 0; padding: 0; }
+.puzzle-finito { display: block; width: 100%; max-width: 340px; margin: 0 auto; background: #fff; border-radius: 4px; box-shadow: 0 4px 12px rgba(40,20,5,.25); }
 .foglio.ricordo .griglia { margin-bottom: 0; }
 
 /* ---------- Pannello organizzatore ---------- */

@@ -15,7 +15,7 @@
   let gioco = null, st = null, intervallo = null, tentativiFoto = 0, album = {}, consulta = false;
   const cacheRif = {};
 
-  const nuovoStato = () => ({ fase: 'intro', id: null, indizi: {}, parole: {}, inizio: null, fine: null });
+  const nuovoStato = () => ({ fase: 'intro', id: null, indizi: {}, parole: {}, puzzle: {}, inizio: null, fine: null });
   const movimentoRidotto = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const G = () => gioco.griglia && gioco.griglia.voci && gioco.griglia.voci.length ? gioco.griglia : null;
   const voceDi = id => G() && G().voci.find(v => v.id === id);
@@ -119,6 +119,7 @@
     album = leggiAlbum();
     st = leggi() || await ripresa() || nuovoStato();
     st.parole = st.parole || {};
+    st.puzzle = st.puzzle || {};
     if (st.fase === 'presenta' && !G()) st.fase = 'tappa';
     if (['tappa', 'superata', 'griglia'].includes(st.fase) && indice() < 0) { st.id = gioco.passi[0].id; st.fase = 'tappa'; }
     if (st.fase === 'griglia' && !voceDi(st.id)) st.fase = 'superata';
@@ -423,7 +424,7 @@
   }
 
   function aiuto() {
-    const sblocco = ['tappa', 'griglia', 'segreto'].includes(st.fase);
+    const sblocco = ['tappa', 'griglia', 'segreto'].includes(st.fase) || (st.fase === 'superata' && puzzleDaFare(gioco.passi[indice()]));
     return `<details class="aiuto"><summary>${sblocco ? 'Bloccati? Chiamate i nipoti' : 'Area organizzatore'}</summary>
       <form id="aiuto" autocomplete="off">
         <input type="password" id="cod-org" placeholder="Codice organizzatore" aria-label="Codice organizzatore">
@@ -455,6 +456,7 @@
         return;
       }
       if (st.fase === 'tappa') passa();
+      else if (st.fase === 'superata') risolviPuzzle(gioco.passi[indice()]);
       else if (st.fase === 'griglia') { const v = voceDi(st.id); completaParola(v, Cruciverba.decifra(v.cif, codice, v.id)); }
       else if (st.fase === 'segreto') vaiFine();
     };
@@ -604,19 +606,95 @@
     cambiaFase('tappa');
   }
 
+  const puzzleDaFare = p => !!(p && p.dopo && p.dopo.tipo === 'puzzle' && p.dopo.img && !st.puzzle[p.id]);
+
   function superata() {
-    const i = indice(), p = gioco.passi[i], foto = album[p.id], v = voceDi(p.id);
-    const etichetta = v ? (st.parole[v.id] ? 'Guardate il cruciverba' : 'Scrivetela nel cruciverba') : etichettaAvanti();
+    const i = indice(), p = gioco.passi[i], foto = album[p.id], v = voceDi(p.id), d = p.dopo;
+    const bloccato = puzzleDaFare(p);
+    const etichetta = v
+      ? (st.parole[v.id] ? 'Guardate il cruciverba' : d ? 'Al cruciverba' : 'Scrivetela nel cruciverba')
+      : etichettaAvanti();
     app.innerHTML = `${banner()}<div class="schermo">
       <section class="foglio superata">
         ${foto
           ? `<figure class="polaroid"><div class="stampa"><img src="${esc(foto)}" alt=""></div><figcaption>${esc(p.titolo)}</figcaption></figure>`
           : `<div class="cuore">${CUORE}</div><h1>Bravi!</h1>`}
         <p class="dedica">${esc(p.successo || (foto ? 'Trovato!' : 'Avanti così.'))}</p>
-        <button class="btn largo" id="avanti">${etichetta}</button>
+        ${d ? secondoIndizio(p) : ''}
+        <button class="btn largo" id="avanti" ${bloccato ? 'hidden' : ''}>${etichetta}</button>
       </section>
+      ${bloccato ? aiuto() : ''}
     </div>`;
     document.getElementById('avanti').onclick = v ? () => cambiaFase('griglia') : avanti;
+    if (d && d.tipo === 'suono') preparaSuono(d.audio);
+    if (bloccato) avviaPuzzle(p);
+    collegaAiuto();
+  }
+
+  // Il secondo indizio: un testo, un suono o un puzzle che porta alla parola del cruciverba.
+  function secondoIndizio(p) {
+    const d = p.dopo;
+    let contenuto = '';
+    if (d.tipo === 'suono') contenuto = '<audio id="suono" class="suono" controls preload="auto"></audio>';
+    if (d.tipo === 'puzzle' && d.img) {
+      contenuto = st.puzzle[p.id]
+        ? `<img class="puzzle-finito" src="${esc(d.img)}" alt="Il puzzle completato" style="aspect-ratio:${Number(d.rapporto) || 1}">`
+        : `<div class="puzzle" id="puzzle" style="--n:${pezziPuzzle(d)};aspect-ratio:${Number(d.rapporto) || 1}"></div>
+           <p class="esito" id="esito-puzzle" role="status">Toccate due pezzi per scambiarli.</p>`;
+    }
+    return `<div class="secondo-indizio">
+      <span class="etichetta-indizio">${d.tipo === 'puzzle' ? 'Componete il puzzle' : d.tipo === 'suono' ? 'Ascoltate bene' : 'Il prossimo indizio'}</span>
+      ${d.testo ? `<p class="corpo">${esc(d.testo)}</p>` : ''}
+      ${contenuto}
+    </div>`;
+  }
+
+  const pezziPuzzle = d => Math.min(5, Math.max(2, Number(d.pezzi) || 3));
+
+  // Il suono arriva come testo: lo si trasforma in file, che tutti i telefoni riproducono.
+  function preparaSuono(url) {
+    const a = document.getElementById('suono');
+    if (!a || !url) return;
+    fetch(url).then(r => r.blob()).then(b => { a.src = URL.createObjectURL(b); }).catch(() => { a.src = url; });
+  }
+
+  function avviaPuzzle(p) {
+    const d = p.dopo, n = pezziPuzzle(d), tot = n * n, box = document.getElementById('puzzle');
+    box.style.setProperty('--img', `url("${d.img}")`);
+    const ordine = [];
+    for (let i = 0; i < tot; i++) ordine.push(i);
+    do {
+      for (let i = tot - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ordine[i], ordine[j]] = [ordine[j], ordine[i]]; }
+    } while (ordine.every((x, i) => x === i));
+    let scelto = -1;
+    const disegnaPezzi = () => {
+      box.innerHTML = ordine.map((pezzo, pos) => {
+        const r = Math.floor(pezzo / n), c = pezzo % n;
+        return `<button type="button" class="pezzo${pos === scelto ? ' scelto' : ''}" data-pos="${pos}" aria-label="Pezzo ${pos + 1}"
+          style="background-position:${(c / (n - 1)) * 100}% ${(r / (n - 1)) * 100}%"></button>`;
+      }).join('');
+    };
+    disegnaPezzi();
+    box.onclick = ev => {
+      const b = ev.target.closest('.pezzo');
+      if (!b) return;
+      const pos = Number(b.dataset.pos);
+      if (scelto < 0) { scelto = pos; return disegnaPezzi(); }
+      if (scelto !== pos) [ordine[scelto], ordine[pos]] = [ordine[pos], ordine[scelto]];
+      scelto = -1;
+      disegnaPezzi();
+      if (ordine.every((x, i) => x === i)) {
+        box.classList.add('risolto');
+        document.getElementById('esito-puzzle').textContent = 'Ecco fatto!';
+        setTimeout(() => risolviPuzzle(p), 900);
+      }
+    };
+  }
+
+  function risolviPuzzle(p) {
+    st.puzzle[p.id] = true;
+    salva();
+    disegna();
   }
 
   function durata(ms) {

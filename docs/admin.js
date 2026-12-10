@@ -31,8 +31,43 @@
     return {
       id: uid(), tipo, titolo: '', testo: '', immagine: null, risposte: '', indizi: '', successo: '',
       tolleranza: 'normale', rif: [], verifica: 'button', timer: 0,
-      nipote: '', busta: '', parola: '', definizione: ''
+      nipote: '', busta: '', parola: '', definizione: '',
+      dopoTipo: '', dopoTesto: '', audio: null, puzzleImg: null, puzzleRapporto: 1, puzzlePezzi: 3
     };
+  }
+
+  // Secondo indizio: arriva dopo la foto riconosciuta (o la risposta giusta) e porta alla parola del cruciverba.
+  const DOPO = {
+    '': 'Nessuno: si passa subito al cruciverba',
+    testo: 'Un indizio scritto',
+    suono: 'Un suono da ascoltare',
+    puzzle: 'Un puzzle da comporre'
+  };
+  const DOPO_BREVE = { testo: 'indizio scritto', suono: 'suono', puzzle: 'puzzle' };
+
+  function bloccoDopo(p) {
+    const attr = `data-passo="${p.id}"`, t = p.dopoTipo || '';
+    let s = `<label class="campo"><span>Secondo indizio, dopo la foto o la risposta</span>
+      <select data-campo="dopoTipo" data-ridisegna ${attr}>${Object.keys(DOPO).map(k => `<option value="${k}" ${t === k ? 'selected' : ''}>${DOPO[k]}</option>`).join('')}</select>
+      <small>Aiuta i giocatori a trovare la parola da scrivere nel cruciverba.</small></label>`;
+    if (!t) return s;
+    s += campoArea(t === 'testo' ? 'Testo del secondo indizio' : `Testo sopra il ${t === 'suono' ? 'suono' : 'puzzle'} (facoltativo)`,
+      p.dopoTesto, `data-campo="dopoTesto" data-sommario ${attr}`);
+    if (t === 'suono') {
+      s += `<div class="campo"><span>Suono</span>
+        ${p.audio ? `<audio controls src="${esc(p.audio)}" style="width:100%;margin-bottom:.5rem"></audio>` : ''}
+        <div class="bottoni"><label class="btn secondario piccolo">${p.audio ? 'Cambia suono' : 'Carica il suono'}<input class="nascosto" type="file" accept="audio/*" data-audio ${attr}></label>
+        ${p.audio ? `<button type="button" class="btn secondario piccolo elimina" data-az="togli-img" data-chiave="audio" ${attr}>Rimuovi</button>` : ''}</div>
+        <small>MP3 o M4A, al massimo 600 KB (circa 30 secondi).</small></div>`;
+    }
+    if (t === 'puzzle') {
+      s += `<div class="campo"><span>Immagine del puzzle</span>${immagineCampo('puzzleImg', p.puzzleImg, p.id)}
+        <small>Meglio un disegno a linee, quadrato.</small></div>
+        <label class="campo"><span>Pezzi</span><select data-campo="puzzlePezzi" ${attr}>
+          ${[2, 3, 4].map(n => `<option value="${n}" ${Number(p.puzzlePezzi || 3) === n ? 'selected' : ''}>${n} × ${n} (${n * n} pezzi)</option>`).join('')}
+        </select></label>`;
+    }
+    return s;
   }
 
   // Collega le parole dello schema disegnato alle tappe che hanno la stessa parola.
@@ -142,6 +177,9 @@
     if ((p.tipo === 'riddle' || p.tipo === 'puzzle') && !righe(p.risposte).length) m.push('manca la risposta');
     if (p.tipo === 'task' && p.verifica === 'code' && !righe(p.risposte).length) m.push('manca il codice');
     if (p.tipo === 'photo' && !p.rif.length) m.push('manca la foto corretta');
+    if (p.dopoTipo === 'testo' && !String(p.dopoTesto || '').trim()) m.push('manca il secondo indizio');
+    if (p.dopoTipo === 'suono' && !p.audio) m.push('manca il suono');
+    if (p.dopoTipo === 'puzzle' && !p.puzzleImg) m.push('manca l\'immagine del puzzle');
     if (String(p.parola || '').trim() && parolaDi(p).length < 2) m.push('parola del cruciverba troppo corta');
     return m;
   }
@@ -161,7 +199,13 @@
         risposte: righe(p.risposte).map(r => hashRisposta(s, r)),
         verifica: p.verifica, timer: p.tipo === 'task' ? Math.max(0, Number(p.timer) || 0) : 0,
         tolleranza: p.tolleranza,
-        rif: p.tipo === 'photo' ? p.rif.map(r => r.desc) : []
+        rif: p.tipo === 'photo' ? p.rif.map(r => r.desc) : [],
+        dopo: p.dopoTipo ? {
+          tipo: p.dopoTipo, testo: p.dopoTesto || '',
+          audio: p.dopoTipo === 'suono' ? p.audio : null,
+          img: p.dopoTipo === 'puzzle' ? p.puzzleImg : null,
+          rapporto: p.puzzleRapporto || 1, pezzi: Number(p.puzzlePezzi) || 3
+        } : null
       }))
     };
   }
@@ -391,6 +435,7 @@
   function sommario(p) {
     const m = problemi(p);
     const dettagli = [TIPI[p.tipo].nome];
+    if (p.dopoTipo) dettagli.push('poi ' + DOPO_BREVE[p.dopoTipo]);
     if (String(p.nipote || '').trim()) dettagli.push('busta: ' + p.nipote.trim());
     if (parolaDi(p)) dettagli.push(parolaDi(p));
     return m.length
@@ -419,6 +464,7 @@
         ${campoArea('Cosa c\'è scritto nella busta', p.busta, `data-campo="busta" ${attr}`, 'Promemoria per preparare le buste di carta: non compare nell\'app.')}
         <div class="campo"><span>Immagine da mostrare (facoltativa)</span>${immagineCampo('immagine', p.immagine, p.id)}</div>
         ${corpoVerifica(p)}
+        ${bloccoDopo(p)}
         ${campoTesto('Parola nel cruciverba', p.parola, `data-campo="parola" data-sommario ${attr}`, 'La scriveranno nella griglia dopo aver superato la tappa. Spazi e accenti non contano. Vuota = nessuna parola.')}
         ${campoTesto('Definizione nel cruciverba', p.definizione, `data-campo="definizione" ${attr}`, 'Facoltativa: compare accanto al numero della tappa quando la superano.')}
         ${campoArea('Indizi', p.indizi, `data-campo="indizi" ${attr}`, 'Uno per riga: i giocatori li sbloccano uno alla volta.')}
@@ -528,18 +574,37 @@
     t.value = '';
     if (t.dataset.importa !== undefined) return importa(file);
     if (t.dataset.img) return impostaImmagine(t, file);
+    if (t.dataset.audio !== undefined) return impostaAudio(t.dataset.passo, file);
     if (t.dataset.rifNuova !== undefined) return aggiungiRif(t.dataset.passo, file);
     if (t.dataset.prova !== undefined) return provaFoto(t.dataset.passo, file);
   });
 
   async function impostaImmagine(t, file) {
     try {
-      // Firebase accetta al massimo circa 1 MB per tappa: immagini contenute.
-      const url = ridimensiona(await caricaImmagine(file), 900).toDataURL('image/jpeg', 0.72);
-      if (t.dataset.passo) trova(t.dataset.passo)[t.dataset.img] = url; else doc[t.dataset.img] = url;
+      const img = await caricaImmagine(file);
+      if (t.dataset.img === 'puzzleImg') {
+        // Disegno a linee: PNG, che resta nitido e leggero.
+        const c = ridimensiona(img, 800), p = trova(t.dataset.passo);
+        p.puzzleImg = c.toDataURL('image/png');
+        p.puzzleRapporto = +(c.width / c.height).toFixed(3);
+      } else {
+        // Firebase accetta al massimo circa 1 MB per tappa: immagini contenute.
+        const url = ridimensiona(img, 900).toDataURL('image/jpeg', 0.72);
+        if (t.dataset.passo) trova(t.dataset.passo)[t.dataset.img] = url; else doc[t.dataset.img] = url;
+      }
       ridisegna();
       modificato();
     } catch (e) { alert('Non riesco a leggere questa immagine.'); }
+  }
+
+  function impostaAudio(id, file) {
+    if (file.size > 600 * 1024) {
+      return alert(`Questo suono pesa ${Math.round(file.size / 1024)} KB: il massimo è 600 KB. Accorcialo o salvalo in MP3.`);
+    }
+    const r = new FileReader();
+    r.onload = () => { trova(id).audio = r.result; ridisegna(); modificato(); };
+    r.onerror = () => alert('Non riesco a leggere questo suono.');
+    r.readAsDataURL(file);
   }
 
   async function aggiungiRif(id, file) {
