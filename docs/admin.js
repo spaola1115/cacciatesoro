@@ -296,10 +296,35 @@
     let d;
     try { d = JSON.parse(await file.text()); } catch (e) { return alert('Questo file non è una copia della caccia.'); }
     if (!d || !Array.isArray(d.passi)) return alert('Questo file non è una copia della caccia.');
+    if (d.soloTappe) return aggiungiTappe(d);
     if (!confirm('Sostituire la caccia attuale con quella del file?')) return;
     doc = Object.assign(nuovoDoc(), d);
     doc.passi = d.passi.map(p => Object.assign(nuovoPasso(p.tipo || 'photo'), p));
     doc.griglia = null;
+    ridisegna();
+    modificato();
+  }
+
+  // File con sole tappe (e magari lo schema del cruciverba): si aggiungono, il resto resta com'è.
+  // Se una tappa con la stessa parola esiste gia', riceve le foto di riferimento invece di essere duplicata.
+  function aggiungiTappe(d) {
+    const nuove = [], aggiornate = [];
+    for (const p of d.passi) {
+      const w = Cruciverba.soloLettere(p.parola);
+      const esistente = w && doc.passi.find(x => parolaDi(x) === w);
+      if (esistente) {
+        esistente.rif = (esistente.rif || []).concat(p.rif || []).slice(0, MAX_RIF);
+        aggiornate.push(w);
+      } else nuove.push(Object.assign(nuovoPasso(p.tipo || 'photo'), p, { id: uid() }));
+    }
+    const msg = [`Aggiungere ${nuove.length} tappe dal file?`];
+    if (aggiornate.length) msg.push(`Alle tappe già presenti (${aggiornate.join(', ')}) aggiungo solo le foto.`);
+    if (d.schemaTesto) msg.push('Imposto anche lo schema disegnato del cruciverba.');
+    msg.push('Il resto della caccia resta com\'è.');
+    if (!confirm(msg.join('\n'))) return;
+    doc.passi = doc.passi.concat(nuove);
+    nuove.forEach(p => aperte.delete(p.id));
+    if (d.schemaTesto) doc.schemaTesto = d.schemaTesto;
     ridisegna();
     modificato();
   }
