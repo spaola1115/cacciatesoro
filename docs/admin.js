@@ -349,6 +349,16 @@
     modificato();
   }
 
+  const CAMPI_FILE = {
+    titolo: 'titolo', testo: 'indizio nell\'app', nipote: 'chi consegna la busta', busta: 'testo della busta',
+    dopoTipo: 'tipo di secondo indizio', dopoTesto: 'secondo indizio', audio: 'suono', puzzleImg: 'immagine del puzzle',
+    successo: 'ricordo dopo la tappa', indizi: 'aiutini', definizione: 'definizione nel cruciverba', risposte: 'risposte'
+  };
+  const CAMPI_CACCIA = {
+    titolo: 'titolo', destinatari: 'scritta sulla busta', dataLettera: 'data della lettera', intro: 'lettera iniziale',
+    firma: 'firma', finale: 'lettera finale', testoCruciverba: 'testo sopra il cruciverba', segreto: 'parola nascosta'
+  };
+
   // File con sole tappe (e magari lo schema del cruciverba): si aggiungono, il resto resta com'è.
   // Una tappa con la stessa parola gia' presente viene solo completata nei campi vuoti, senza duplicarla
   // e senza toccare quello che hai gia' scritto. "rimuovi" elenca le parole delle tappe da eliminare.
@@ -367,15 +377,27 @@
     const msg = [];
     if (daTogliere.length) msg.push(`Elimino ${daTogliere.length === 1 ? 'la tappa' : 'le tappe'}: ${daTogliere.map(x => x.titolo || parolaDi(x) || 'senza titolo').join(', ')}.`);
     if (nuove.length) msg.push(`Aggiungo ${nuove.length} tappe.`);
-    if (completamenti.length) msg.push(`Alle tappe già presenti (${completamenti.map(c => parolaDi(c[0])).join(', ')}) aggiungo solo ciò che manca, senza cambiare quello che hai scritto.`);
+    if (completamenti.length) {
+      msg.push(`Alle tappe già presenti (${completamenti.map(c => parolaDi(c[0])).join(', ')}) aggiungo ciò che manca` +
+        (Array.isArray(d.sovrascrivi) && d.sovrascrivi.length ? '.' : ', senza cambiare quello che hai scritto.'));
+    }
+    // "sovrascrivi": campi delle tappe che il file sostituisce anche se sono gia' scritti.
+    const sovrascrivi = Array.isArray(d.sovrascrivi) ? d.sovrascrivi : [];
+    if (completamenti.length && sovrascrivi.length) msg.push(`Nelle tappe già presenti sostituisco: ${sovrascrivi.map(k => CAMPI_FILE[k] || k).join(', ')}.`);
+    // "caccia": testi generali (lettere, firma...) da impostare.
+    const generali = d.caccia && typeof d.caccia === 'object' ? Object.keys(d.caccia).filter(k => CAMPI_CACCIA[k]) : [];
+    if (generali.length) msg.push(`Imposto: ${generali.map(k => CAMPI_CACCIA[k]).join(', ')}.`);
     if (d.schemaTesto) msg.push('Imposto lo schema disegnato del cruciverba.');
     msg.push('Il resto della caccia resta com\'è. Procedo?');
     if (!confirm(msg.join('\n'))) return;
     const vuoto = v => v == null || v === '' || (Array.isArray(v) && !v.length);
     for (const [es, p] of completamenti) {
-      for (const k of Object.keys(p)) if (k !== 'id' && k !== 'rif' && vuoto(es[k])) es[k] = p[k];
+      for (const k of Object.keys(p)) {
+        if (k !== 'id' && k !== 'rif' && (vuoto(es[k]) || sovrascrivi.includes(k))) es[k] = p[k];
+      }
       if (vuoto(es.rif)) es.rif = p.rif || [];
     }
+    generali.forEach(k => { doc[k] = d.caccia[k]; });
     doc.passi = restanti.concat(nuove);
     if (d.schemaTesto) doc.schemaTesto = d.schemaTesto;
     ridisegna();
