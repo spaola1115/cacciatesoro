@@ -24,7 +24,7 @@
     return {
       titolo: 'Caccia al tesoro di Natale', destinatari: '', dataLettera: 'Natale 2026', firma: '', intro: '', finale: '', immagineFinale: null,
       codice: String(Math.floor(1000 + Math.random() * 9000)), sale: uid(), passi: [],
-      segreto: '', testoCruciverba: '', griglia: null
+      segreto: '', testoCruciverba: '', schemaTesto: '', griglia: null
     };
   }
   function nuovoPasso(tipo) {
@@ -35,12 +35,41 @@
     };
   }
 
-  // Lo schema si rifà solo quando cambiano le parole, l'ordine o la parola nascosta.
+  // Collega le parole dello schema disegnato alle tappe che hanno la stessa parola.
+  function collegaSchema(m) {
+    const usate = new Set(), tutte = [], mancanti = [];
+    m.parole.forEach((e, i) => {
+      const p = doc.passi.find(x => !usate.has(x.id) && parolaDi(x) === e.parola);
+      if (p) usate.add(p.id); else mancanti.push(e.parola);
+      tutte.push({ id: p ? p.id : 'senza-tappa-' + i, r: e.r, c: e.c, d: e.d, n: e.parola.length, parola: e.parola, collegata: !!p });
+    });
+    const fuori = doc.passi.filter(p => parolaDi(p).length >= 2 && !usate.has(p.id)).map(parolaDi);
+    return { tutte, mancanti, fuori };
+  }
+
+  // Lo schema si rifà solo quando cambiano le parole, l'ordine, lo schema disegnato o la parola nascosta.
   function aggiornaSchema(forza) {
     const voci = doc.passi.map(p => ({ id: p.id, parola: parolaDi(p) })).filter(v => v.parola.length >= 2);
     const segreto = Cruciverba.soloLettere(doc.segreto);
     const prima = doc.griglia || {};
     const seme = (prima.seme || 1) + (forza ? 1 : 0);
+    const disegno = String(doc.schemaTesto || '').trim();
+    if (disegno) {
+      const firmaD = JSON.stringify(['disegnato', disegno, voci.map(v => v.id + ':' + v.parola), segreto, seme]);
+      if (!forza && prima.firma === firmaD) return;
+      const m = Cruciverba.daTesto(disegno);
+      if (!m || m.errore) { doc.griglia = { seme, firma: firmaD, errore: m ? m.errore : 'Lo schema è vuoto.' }; return; }
+      const col = collegaSchema(m), parole = {};
+      col.tutte.forEach(v => { parole[v.id] = v.parola; });
+      const schema = {
+        w: m.w, h: m.h, staccate: 0, disegnato: true,
+        voci: col.tutte.filter(v => v.collegata).map(({ id, r, c, d, n }) => ({ id, r, c, d, n }))
+      };
+      // Le caselle della parola nascosta si scelgono su tutto il disegno, anche prima di collegare le tappe.
+      schema.segreto = segreto ? Cruciverba.scegliSegreto({ w: m.w, h: m.h, voci: col.tutte }, parole, segreto, seme) : null;
+      doc.griglia = Object.assign(schema, { seme, firma: firmaD });
+      return;
+    }
     const firma = JSON.stringify([voci.map(v => v.id + ':' + v.parola), segreto, seme]);
     if (!forza && prima.firma === firma) return;
     const schema = Cruciverba.genera(voci, seme);
@@ -72,6 +101,8 @@
   }
 
   function anteprima() {
+    const disegno = String(doc.schemaTesto || '').trim();
+    if (disegno) return anteprimaDisegno(disegno);
     const g = doc.griglia;
     if (!g || !g.voci) return '<p class="nota">Scrivi la "Parola nel cruciverba" nelle tappe: lo schema si crea da solo.</p>';
     const parole = {}, et = {}, avvisi = [];
@@ -80,6 +111,25 @@
     if (g.segreto && g.segreto.mancanti.length) avvisi.push(`Per la parola nascosta mancano nel cruciverba le lettere: ${g.segreto.mancanti.join(', ')}.`);
     if (doc.passi.some(p => parolaDi(p).length >= 2 && problemi(p).length)) avvisi.push('Le tappe incomplete non compaiono ai giocatori, e neanche la loro parola nel cruciverba.');
     return Cruciverba.html(g, { lettere: Cruciverba.lettere(g, parole), etichette: et, segreto: g.segreto ? g.segreto.celle : null }) +
+      avvisi.map(a => `<p class="avviso no">${esc(a)}</p>`).join('') +
+      (g.segreto && !g.segreto.mancanti.length ? '<p class="nota">Le caselle gialle, nell\'ordine dei numeri piccoli, formano la parola nascosta.</p>' : '');
+  }
+
+  function anteprimaDisegno(disegno) {
+    const m = Cruciverba.daTesto(disegno);
+    if (!m || m.errore) return `<p class="avviso no">${esc(m ? m.errore : 'Lo schema è vuoto.')}</p>`;
+    const col = collegaSchema(m), parole = {}, et = {}, avvisi = [], g = doc.griglia || {};
+    col.tutte.forEach(v => {
+      parole[v.id] = v.parola;
+      const i = doc.passi.findIndex(p => p.id === v.id);
+      et[v.id] = i >= 0 ? i + 1 : '?';
+    });
+    if (col.mancanti.length) avvisi.push(`Nessuna tappa ha ancora come parola: ${col.mancanti.join(', ')}. Nell'anteprima hanno il "?" e i giocatori non le vedranno finché non le colleghi a una tappa.`);
+    if (col.fuori.length) avvisi.push(`Queste parole delle tappe non sono nello schema disegnato: ${col.fuori.join(', ')}.`);
+    if (g.segreto && g.segreto.mancanti.length) avvisi.push(`Per la parola nascosta mancano nel cruciverba le lettere: ${g.segreto.mancanti.join(', ')}.`);
+    if (doc.passi.some(p => parolaDi(p).length >= 2 && problemi(p).length)) avvisi.push('Le tappe incomplete non compaiono ai giocatori, e neanche la loro parola nel cruciverba.');
+    return `<p class="nota">Schema disegnato da te: ${m.parole.length} parole, ${m.w} colonne per ${m.h} righe.</p>` +
+      Cruciverba.html({ w: m.w, h: m.h, voci: col.tutte }, { lettere: Cruciverba.lettere({ voci: col.tutte }, parole), etichette: et, segreto: g.segreto ? g.segreto.celle : null }) +
       avvisi.map(a => `<p class="avviso no">${esc(a)}</p>`).join('') +
       (g.segreto && !g.segreto.mancanti.length ? '<p class="nota">Le caselle gialle, nell\'ordine dei numeri piccoli, formano la parola nascosta.</p>' : '');
   }
@@ -388,6 +438,7 @@
         ${campoTesto('Parola nascosta', doc.segreto, 'data-doc="segreto"', 'Le sue lettere si colorano nel cruciverba, in ordine. Alla fine la scrivono per aprire la lettera finale.')}
         <div id="anteprima-cruci">${anteprima()}</div>
         <button type="button" class="btn secondario piccolo" data-az="rigenera">Prova un'altra disposizione</button>
+        ${campoArea('Schema disegnato da te (facoltativo)', doc.schemaTesto, 'data-doc="schemaTesto" class="schema-testo" wrap="off" spellcheck="false" autocapitalize="characters"', 'Se lo compili, il cruciverba è esattamente questo: una riga di testo per ogni riga della griglia, una lettera per casella e un punto per ogni casella vuota. Ogni parola si collega alla tappa con la stessa "Parola nel cruciverba". Lascialo vuoto per farlo comporre in automatico.')}
       </section>
       <div class="sezione"><h2>Tappe</h2><span class="nota">${doc.passi.length ? `${creaGioco().passi.length} pronte su ${doc.passi.length}` : ''}</span></div>
       <div id="tappe">${doc.passi.map(schedaTappa).join('')}</div>

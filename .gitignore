@@ -7,3 +7,10 @@ caccia-al-tesoro-*.json
 .claude/
 Thumbs.db
 desktop.ini
+
+# Foto e disegni della caccia: restano sul PC (il repository e' pubblico).
+Foto/
+*.jpeg
+*.jpg
+*.heic
+*.HEIC

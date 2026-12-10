@@ -105,6 +105,39 @@
     };
   }
 
+  // Schema disegnato a mano: una riga di testo per ogni riga della griglia, una lettera per casella
+  // e un punto (o uno spazio) per le caselle vuote. Le parole sono le sequenze di almeno due lettere.
+  function daTesto(testo) {
+    const righe = String(testo || '').replace(/\r/g, '').split('\n').map(r => r.replace(/\s+$/, ''));
+    while (righe.length && !righe[0].trim()) righe.shift();
+    while (righe.length && !righe[righe.length - 1].trim()) righe.pop();
+    if (!righe.length) return null;
+    const h = righe.length, w = Math.max(...righe.map(r => r.length));
+    const g = righe.map(r => {
+      const riga = [];
+      for (let c = 0; c < w; c++) { const l = soloLettere(r[c] || ''); riga.push(l.length === 1 ? l : ''); }
+      return riga;
+    });
+    const parole = [], inParola = new Set();
+    const segui = (r, c, dr, dc, d) => {
+      if (!g[r][c] || (g[r - dr] && g[r - dr][c - dc])) return;
+      let s = '', rr = r, cc = c;
+      while (g[rr] && g[rr][cc]) { s += g[rr][cc]; inParola.add(chiave(rr, cc)); rr += dr; cc += dc; }
+      if (s.length >= 2) parole.push({ parola: s, r, c, d });
+      else inParola.delete(chiave(r, c));
+    };
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { segui(r, c, 0, 1, 'o'); segui(r, c, 1, 0, 'v'); }
+    for (let r = 0; r < h; r++) {
+      for (let c = 0; c < w; c++) {
+        if (g[r][c] && !parole.some(p => celleVoce({ r: p.r, c: p.c, d: p.d, n: p.parola.length }).some(([a, b]) => a === r && b === c))) {
+          return { errore: `La lettera ${g[r][c]} alla riga ${r + 1}, colonna ${c + 1} non fa parte di nessuna parola.` };
+        }
+      }
+    }
+    if (!parole.length) return { errore: 'Nello schema non ci sono parole di almeno due lettere.' };
+    return { w, h, parole };
+  }
+
   function celleVoce(v) {
     const out = [];
     for (let i = 0; i < v.n; i++) out.push(v.d === 'o' ? [v.r, v.c + i] : [v.r + i, v.c]);
@@ -180,5 +213,5 @@
   const cifra = (parola, codice, id) => { const w = soloLettere(parola); return sposta(w, flusso(codice, id, w.length), 1); };
   const decifra = (cif, codice, id) => sposta(cif, flusso(codice, id, cif.length), -1);
 
-  g.Cruciverba = { soloLettere, genera, celleVoce, lettere, scegliSegreto, html, impronta, cifra, decifra, chiave };
+  g.Cruciverba = { soloLettere, genera, daTesto, celleVoce, lettere, scegliSegreto, html, impronta, cifra, decifra, chiave };
 })(window);

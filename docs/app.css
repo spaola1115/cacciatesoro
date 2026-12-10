@@ -290,6 +290,7 @@ label.btn { cursor: pointer; }
 
 .pannello .griglia { --cella: min(30px, calc((min(100vw, 780px) - 76px - 2px * (var(--w) - 1)) / var(--w))); }
 .scaletta { color: var(--tenue); font-size: .84rem; }
+.pannello textarea.schema-testo { font-family: ui-monospace, Consolas, monospace; letter-spacing: .12em; white-space: pre; overflow-x: auto; min-height: 12em; font-size: .95rem; }
 
 /* Schermata Diretta */
 .segnale { display: flex; align-items: center; gap: 8px; font-size: .92rem; font-weight: 650; margin-bottom: 12px; min-height: 1.5em; }

@@ -115,6 +115,7 @@
     gioco.passi = (gioco.ordine || []).map(id => mappa[id]).filter(Boolean);
     if (!gioco.passi.length) return errore('La caccia al tesoro non è ancora pronta.');
     document.title = gioco.titolo || 'Caccia al tesoro';
+    adattaGriglia();
     album = leggiAlbum();
     st = leggi() || await ripresa() || nuovoStato();
     st.parole = st.parole || {};
@@ -126,6 +127,20 @@
     battito(true);
     setInterval(() => battito(false), 5000);
     ascoltaComandi();
+  }
+
+  // Su un telefono uno schema molto largo avrebbe caselle minuscole: lo si mostra ruotato,
+  // con le righe al posto delle colonne. Parole e incroci restano identici.
+  function adattaGriglia() {
+    const g = G();
+    if (!g) return;
+    const spazio = Math.min(window.innerWidth || 375, 560) - 80;
+    const cella = n => (spazio - 2 * (n - 1)) / n;
+    if (g.w > g.h && cella(g.w) < 22 && cella(g.h) > cella(g.w)) {
+      g.voci.forEach(v => { [v.r, v.c] = [v.c, v.r]; v.d = v.d === 'o' ? 'v' : 'o'; });
+      if (g.segreto) g.segreto.celle = g.segreto.celle.map(([r, c]) => [c, r]);
+      [g.w, g.h] = [g.h, g.w];
+    }
   }
 
   function errore(testo) {
